@@ -253,8 +253,13 @@ export default {
           await migrateLegacyCollection(store, "published", publishedStorageKey);
           const pending = await readPending(store);
           const known = new Set(await Promise.all(pending.map(fingerprint)));
-          const fresh = [];
-          for (const item of candidates) {
+          const room = Math.max(0, MAX_PENDING - pending.length);
+          const accepted = [];
+          const currentOffset = body.offset === undefined ? 0 : Number(body.offset);
+          let queueFull = false;
+          let nextOffset = sourceNextOffset;
+          for (let index = 0; index < candidates.length; index++) {
+            const item = candidates[index];
             const fingerprintValue = fingerprint(item);
             if (known.has(fingerprintValue)) continue;
             const publishedKey = await publishedStorageKey(item);
@@ -263,21 +268,21 @@ export default {
               known.add(fingerprintValue);
               continue;
             }
+            if (accepted.length >= room) {
+              queueFull = true;
+              nextOffset = currentOffset + index;
+              break;
+            }
             known.add(fingerprintValue);
-            fresh.push(item);
+            accepted.push(item);
           }
-          const room = Math.max(0, MAX_PENDING - pending.length);
-          const accepted = fresh.slice(0, room);
           if (accepted.length) {
             for (const item of accepted) await store.put(await pendingStorageKey(item), JSON.stringify(item));
           }
-          const queueFull = fresh.length > accepted.length;
           const truncated = sourceTruncated || queueFull;
-          const currentOffset = body.offset === undefined ? 0 : Number(body.offset);
-          const nextOffset = queueFull ? currentOffset + accepted.length : sourceNextOffset;
           const message = accepted.length
             ? (truncated ? "Teilprüfung abgeschlossen. Weitere Dateien können über „Weitere Dateien prüfen“ geladen werden." : "Prüfung abgeschlossen. Einträge warten auf Admin-Freigabe.")
-            : (fresh.length ? "Warteliste voll. Nach Freigabe oder Ablehnung erneut versuchen." : "Keine neuen Einträge in diesem Bereich: Diese Quellen sind bereits in der Warteliste.");
+            : (queueFull ? "Warteliste voll. Nach Freigabe oder Ablehnung erneut versuchen." : "Keine neuen Einträge in diesem Bereich: Diese Quellen sind bereits in der Warteliste.");
           return json({ items: accepted, truncated, nextOffset, message }, 200, headers);
         }
         if (url.pathname === "/api/admin/approve" && request.method === "POST") {
