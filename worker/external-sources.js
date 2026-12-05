@@ -94,7 +94,9 @@ async function checkArchive(url) {
   const collectionTitle = cleanText(metadata.metadata && metadata.metadata.title, identifier);
   const artist = cleanText(metadata.metadata && (metadata.metadata.creator || metadata.metadata.artist), "Archive.org");
   const candidates = files.slice(0, 100);
-  const checked = await Promise.all(candidates.map(async file => {
+  const checked = [];
+  for (let offset = 0; offset < candidates.length; offset += 8) {
+    const batch = await Promise.all(candidates.slice(offset, offset + 8).map(async file => {
     const directUrl = "https://archive.org/download/" + encodeURIComponent(identifier) + "/" + file.name.split("/").map(encodeURIComponent).join("/");
     let probe;
     try {
@@ -124,7 +126,9 @@ async function checkArchive(url) {
       checkedAt: new Date().toISOString(),
       note: "Datei-Endpunkt erreichbar (HTTP " + probe.status + "). Browser-Wiedergabe wird nach Freigabe geprüft."
     };
-  }));
+    }));
+    checked.push(...batch);
+  }
   const usable = checked.filter(Boolean);
   if (!usable.length) throw new Error("Audiodateien wurden in den Metadaten gefunden, aber kein direkter Datei-Endpunkt war erreichbar.");
   return usable;
