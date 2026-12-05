@@ -134,7 +134,7 @@ async function checkSoundCloud(url) {
     note: "Offizieller SoundCloud-Player erforderlich; Plattformkennzeichnung bleibt sichtbar."
   }];
 }
-async function checkArchive(url) {
+async function checkArchive(url, offset = 0) {
   const identifier = archiveIdentifier(url);
   if (!identifier || !/^[a-zA-Z0-9._-]{1,120}$/.test(identifier)) throw new Error("Archive.org-Link muss auf /details/, /download/ oder /metadata/ mit einer gültigen Kennung zeigen.");
   const response = await fetch("https://archive.org/metadata/" + encodeURIComponent(identifier));
@@ -145,7 +145,10 @@ async function checkArchive(url) {
   if (!files.length) throw new Error("Keine unterstützten Audiodateien in diesem Archive.org-Eintrag gefunden.");
   const collectionTitle = cleanText(metadata.metadata && metadata.metadata.title, identifier);
   const artist = cleanText(metadata.metadata && (metadata.metadata.creator || metadata.metadata.artist), "Archive.org");
-  const candidates = files.slice(0, MAX_PENDING);
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset >= files.length) {
+    throw new Error("Ungültiger Archive.org-Dateibereich.");
+  }
+  const candidates = files.slice(offset, offset + MAX_PENDING);
   const checked = [];
   for (let offset = 0; offset < candidates.length; offset += 8) {
     const batch = await Promise.all(candidates.slice(offset, offset + 8).map(async file => {
@@ -183,7 +186,8 @@ async function checkArchive(url) {
   }
   const usable = checked.filter(Boolean);
   if (!usable.length) throw new Error("Audiodateien wurden in den Metadaten gefunden, aber kein direkter Datei-Endpunkt war erreichbar.");
-  usable.truncated = files.length > candidates.length;
+  usable.truncated = offset + candidates.length < files.length;
+  usable.nextOffset = usable.truncated ? offset + candidates.length : null;
   return usable;
 }
 async function checkYouTube(url) {
@@ -236,10 +240,14 @@ export default {
           const host = sourceUrl.hostname.replace(/^www\./, "").toLowerCase();
           let candidates;
           if (host === "soundcloud.com" || host === "on.soundcloud.com") candidates = await checkSoundCloud(sourceUrl);
-          else if (host === "archive.org") candidates = await checkArchive(sourceUrl);
+          else if (host === "archive.org") {
+            const offset = body.offset === undefined ? 0 : Number(body.offset);
+            candidates = await checkArchive(sourceUrl, offset);
+          }
           else if (["youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(host)) candidates = await checkYouTube(sourceUrl);
           else throw new Error("Nur SoundCloud, Archive.org und YouTube sind zugelassen.");
           const sourceTruncated = Boolean(candidates.truncated);
+          const sourceNextOffset = candidates.nextOffset ?? null;
           const pending = await readPending(store);
           const known = new Set(await Promise.all(pending.map(fingerprint)));
           const fresh = [];
@@ -252,11 +260,13 @@ export default {
           if (accepted.length) {
             for (const item of accepted) await store.put(await pendingStorageKey(item), JSON.stringify(item));
           }
-          const truncated = sourceTruncated || fresh.length > accepted.length;
+          const queueFull = fresh.length > accepted.length;
+          const truncated = sourceTruncated || queueFull;
+          const nextOffset = queueFull ? (body.offset === undefined ? 0 : Number(body.offset)) : sourceNextOffset;
           const message = accepted.length
-            ? (truncated ? "Teilprüfung abgeschlossen. Weitere Dateien können nach Freigabe der Warteliste erneut geprüft werden." : "Prüfung abgeschlossen. Einträge warten auf Admin-Freigabe.")
-            : (fresh.length ? "Warteliste voll." : "Keine neuen Einträge: Diese Quellen sind bereits in der Warteliste.");
-          return json({ items: accepted, truncated, message }, 200, headers);
+            ? (truncated ? "Teilprüfung abgeschlossen. Weitere Dateien können über „Weitere Dateien prüfen“ geladen werden." : "Prüfung abgeschlossen. Einträge warten auf Admin-Freigabe.")
+            : (fresh.length ? "Warteliste voll. Nach Freigabe oder Ablehnung erneut versuchen." : "Keine neuen Einträge in diesem Bereich: Diese Quellen sind bereits in der Warteliste.");
+          return json({ items: accepted, truncated, nextOffset, message }, 200, headers);
         }
         if (url.pathname === "/api/admin/approve" && request.method === "POST") {
           const body = await request.json();
