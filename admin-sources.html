@@ -14,13 +14,15 @@
 <h2>Admin-Verbindung</h2><div class="row"><input id="token" type="password" autocomplete="current-password" placeholder="Cloudflare ADMIN_TOKEN"><button class="primary" id="connect">Verbinden</button></div><p class="muted">API-Adresse: <input id="api" type="url" placeholder="https://…workers.dev" autocomplete="url"></p><p class="status" id="loginStatus"></p>
 </section>
 <section class="panel hidden" id="manager">
-<h2>Link prüfen</h2><div class="row"><input id="sourceUrl" type="url" placeholder="SoundCloud-, Archive.org- oder YouTube-Link"><button class="primary" id="check">LINK PRÜFEN</button></div><p class="muted">Archive.org-Sammlungen können mehrere Audiodateien liefern. YouTube wird ausschließlich als sichtbarer Video-Player übernommen.</p>
+<h2>Link prüfen</h2><div class="row"><input id="sourceUrl" type="url" placeholder="SoundCloud-, Archive.org- oder YouTube-Link"><button class="primary" id="check">LINK PRÜFEN</button><button id="more" class="hidden" type="button">WEITERE DATEIEN PRÜFEN</button></div><p class="muted">Archive.org-Sammlungen können mehrere Audiodateien liefern. YouTube wird ausschließlich als sichtbarer Video-Player übernommen.</p>
 <h2>Wartende Freigaben</h2><div id="pending"></div><div class="row"><button class="primary" id="approve">AUSGEWÄHLTE FREIGEBEN</button><button id="reject">AUSGEWÄHLTE ABLEHNEN</button><button id="refresh">AKTUALISIEREN</button></div><p class="status" id="status"></p>
 </section></main>
 <script src="radio-config.js"></script>
 <script>
 (() => {
  let token = "";
+ let lastSourceUrl = "";
+ let nextArchiveOffset = null;
  const $ = id => document.getElementById(id);
  const apiInput = $("api"), login = $("login"), manager = $("manager");
  apiInput.value = window.RDFB_API_BASE || "";
@@ -51,7 +53,25 @@
      content.append(title,meta,note);label.append(checkbox,content);card.append(label);root.append(card);
    }
  }
- $("check").onclick=async()=>{ $("status").textContent="Prüfe Link …";try{const data=await call("/api/admin/check",{url:$("sourceUrl").value.trim()});$("status").textContent=data.message+" ("+data.items.length+" Einträge)";$("sourceUrl").value="";await refresh();}catch(e){$("status").textContent=e.message;}};
+ async function checkSource(useNextPage=false) {
+   const url = (useNextPage ? lastSourceUrl : $("sourceUrl").value.trim());
+   if (!url) { $("status").textContent="Bitte zuerst einen Link eingeben."; return; }
+   if (!useNextPage && url !== lastSourceUrl) nextArchiveOffset = null;
+   $("status").textContent="Prüfe Link …";
+   try {
+     const body={url};
+     if (nextArchiveOffset !== null && url === lastSourceUrl) body.offset=nextArchiveOffset;
+     const data=await call("/api/admin/check",body);
+     lastSourceUrl=url;
+     nextArchiveOffset=data.nextOffset ?? null;
+     $("more").classList.toggle("hidden",nextArchiveOffset===null);
+     $("status").textContent=data.message+" ("+data.items.length+" Einträge)";
+     $("sourceUrl").value=url;
+     await refresh();
+   } catch(e) { $("status").textContent=e.message; }
+ }
+ $("check").onclick=()=>checkSource(false);
+ $("more").onclick=()=>checkSource(true);
  async function selected(){return Array.from(document.querySelectorAll(".pick:checked")).map(el=>el.value);}
  $("approve").onclick=async()=>{try{const ids=await selected();const r=await call("/api/admin/approve",{ids});$("status").textContent=r.approved+" Einträge freigegeben.";await refresh();}catch(e){$("status").textContent=e.message;}};
  $("reject").onclick=async()=>{try{const ids=await selected();const r=await call("/api/admin/reject",{ids});$("status").textContent=r.rejected+" Einträge abgelehnt.";await refresh();}catch(e){$("status").textContent=e.message;}};
