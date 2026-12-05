@@ -15,7 +15,7 @@
 6. Website neu bereitstellen. Admin-Seite ist dann unter \`/admin-sources.html\` erreichbar.
 
 ## Quellenregeln
-- Archive.org: /details/, /download/ und /metadata/ werden auf Metadaten und unterstützte Audiodateien geprüft. Nur freigegebene Dateien werden veröffentlicht.
+- Archive.org: /details/, /download/ und /metadata/ werden auf Metadaten und unterstützte Audiodateien geprüft. Sammlungen werden in Seiten zu maximal 300 Dateien geprüft; im Admin-Bereich kann die nächste Seite nachgeladen werden. Nur freigegebene Dateien werden veröffentlicht.
 - SoundCloud: offizieller oEmbed-/Widget-Player. Plattformbranding darf nicht entfernt oder verdeckt werden.
 - YouTube: nur sichtbarer YouTube-Player. Kein Audio-Extrakt, kein versteckter Video-Player und keine Hintergrundwiedergabe.
 - Der Link-Check bestätigt Metadaten/Einbettbarkeit, aber nicht die tatsächliche Wiedergabe auf jedem Gerät. Nach Freigabe ist ein Hörtest erforderlich.
@@ -32,4 +32,4 @@
 - Keine Veröffentlichung auf der Live-Seite, bis der Worker konfiguriert und getestet wurde.
 
 ## Kosten / Grenzen
-Die Implementierung nutzt Cloudflare Worker und KV. Verfügbarkeit und Limits richten sich nach dem jeweils aktiven Cloudflare-Tarif. Vor der Einrichtung prüfen, ob der kostenlose Tarif ohne Zahlungsmethode im bestehenden Konto verfügbar ist. Es wird kein kostenpflichtiger Tarif aktiviert.
+Die Implementierung nutzt Cloudflare Worker und KV. Verfügbarkeit und Limits richten sich nach dem jeweils aktiven Cloudflare-Tarif. Vor der Einrichtung prüfen, ob der kostenlose Tarif ohne Zahlungsmethode im bestehenden Konto verfügbar ist. Es wird kein kostenpflichtiger Tarif aktiviert. Die Codeänderungen allein aktivieren noch keinen Worker und veröffentlichen keine Audiodateien.
