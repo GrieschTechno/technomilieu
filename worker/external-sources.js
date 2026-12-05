@@ -86,10 +86,26 @@ async function checkSoundCloud(url) {
   if (!(host === "soundcloud.com" || host === "www.soundcloud.com" || host === "on.soundcloud.com")) throw new Error("Kein gültiger SoundCloud-Link.");
   let canonical = url.href;
   if (host === "on.soundcloud.com") {
-    const redirect = await fetch(canonical, { redirect: "follow" });
-    canonical = redirect.url;
-    const finalUrl = new URL(canonical);
-    if (!/(^|\.)soundcloud\.com$/i.test(finalUrl.hostname)) throw new Error("SoundCloud-Kurzlink führt zu einer fremden Domain.");
+    let current = new URL(canonical);
+    let resolved = false;
+    for (let hop = 0; hop < 5; hop++) {
+      const redirect = await fetch(current.href, { redirect: "manual" });
+      if (redirect.status >= 300 && redirect.status < 400) {
+        const location = redirect.headers.get("Location");
+        if (!location) throw new Error("SoundCloud-Kurzlink enthält kein gültiges Weiterleitungsziel.");
+        const next = new URL(location, current);
+        if (next.protocol !== "https:" || !/(^|\\.)soundcloud\\.com$/i.test(next.hostname)) {
+          throw new Error("SoundCloud-Kurzlink führt außerhalb von SoundCloud.");
+        }
+        current = next;
+        continue;
+      }
+      if (!redirect.ok) throw new Error("SoundCloud-Kurzlink konnte nicht aufgelöst werden (HTTP " + redirect.status + ").");
+      canonical = current.href;
+      resolved = true;
+      break;
+    }
+    if (!resolved) throw new Error("Zu viele Weiterleitungen beim SoundCloud-Kurzlink.");
   }
   const endpoint = "https://soundcloud.com/oembed?format=json&url=" + encodeURIComponent(canonical);
   const response = await fetch(endpoint, { headers: { "Accept": "application/json" } });
