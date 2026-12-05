@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>RDFB · Admin Audioquellen</title>
+<style>
+:root{color-scheme:dark;--bg:#080808;--panel:#141414;--line:#333;--text:#eee;--muted:#aaa;--red:#ed2029}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px Arial,sans-serif}.wrap{max-width:980px;width:92%;margin:36px auto}.panel{background:var(--panel);border:1px solid var(--line);padding:22px;margin:16px 0}.kicker{color:#ff555b;font-size:10px;letter-spacing:.2em;font-weight:bold}.row{display:flex;gap:10px;flex-wrap:wrap}input{min-width:0;flex:1;background:#080808;color:#fff;border:1px solid #444;padding:13px;font-size:14px}button{background:linear-gradient(#292929,#111);border:1px solid #555;color:#fff;padding:12px 16px;font-weight:bold;cursor:pointer}button.primary{background:linear-gradient(#f02c34,#a80c12);border-color:#ff555b}.item{border:1px solid #333;padding:14px;margin:10px 0;background:#0d0d0d}.item small{display:block;color:var(--muted);margin:7px 0}.status{color:#ff777d;white-space:pre-wrap;line-height:1.6}.muted{color:var(--muted);line-height:1.7}.hidden{display:none}.checks{display:flex;gap:8px;align-items:flex-start}.checks input{flex:0 0 auto;min-width:auto;margin-top:3px}
+</style></head>
+<body><main class="wrap">
+<div class="kicker">TEKKNO MILIEU RADIO · ADMIN</div><h1>Externe Audioquellen</h1>
+<p class="muted">Links prüfen, geeignete Audioeinträge auswählen und erst nach Admin-Freigabe veröffentlichen. Das Admin-Token wird nur im Arbeitsspeicher dieser Seite gehalten und nicht gespeichert.</p>
+<section class="panel" id="login">
+<h2>Admin-Verbindung</h2><div class="row"><input id="token" type="password" autocomplete="current-password" placeholder="Cloudflare ADMIN_TOKEN"><button class="primary" id="connect">Verbinden</button></div><p class="muted">API-Adresse: <input id="api" type="url" placeholder="https://…workers.dev" autocomplete="url"></p><p class="status" id="loginStatus"></p>
+</section>
+<section class="panel hidden" id="manager">
+<h2>Link prüfen</h2><div class="row"><input id="sourceUrl" type="url" placeholder="SoundCloud-, Archive.org- oder YouTube-Link"><button class="primary" id="check">LINK PRÜFEN</button><button id="more" class="hidden" type="button">WEITERE DATEIEN PRÜFEN</button></div><p class="muted">Archive.org-Sammlungen können mehrere Audiodateien liefern. YouTube wird ausschließlich als sichtbarer Video-Player übernommen.</p>
+<h2>Wartende Freigaben</h2><div id="pending"></div><div class="row"><button class="primary" id="approve">AUSGEWÄHLTE FREIGEBEN</button><button id="reject">AUSGEWÄHLTE ABLEHNEN</button><button id="refresh">AKTUALISIEREN</button></div><p class="status" id="status"></p>
+</section></main>
+<script src="radio-config.js"></script>
+<script>
+(() => {
+ let token = "";
+ let lastSourceUrl = "";
+ let nextArchiveOffset = null;
+ const $ = id => document.getElementById(id);
+ const apiInput = $("api"), login = $("login"), manager = $("manager");
+ apiInput.value = window.RDFB_API_BASE || "";
+ const apiBase = () => apiInput.value.trim().replace(/\/+$/,"");
+ async function call(path, body) {
+   const response = await fetch(apiBase()+path,{method:body?"POST":"GET",headers:{"Authorization":"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
+   const data = await response.json().catch(()=>({error:"Ungültige API-Antwort"}));
+   if(!response.ok) throw new Error(data.error||"HTTP "+response.status);
+   return data;
+ }
+ $("connect").onclick = async () => {
+   token = $("token").value.trim();
+   if(!token || !apiBase()){ $("loginStatus").textContent="Token und Worker-Adresse eingeben."; return; }
+   try { await call("/api/admin/pending"); login.classList.add("hidden");manager.classList.remove("hidden");await refresh(); }
+   catch(e){ token="";$("loginStatus").textContent=e.message; }
+ };
+ async function refresh(){
+   const data=await call("/api/admin/pending"),root=$("pending");root.replaceChildren();
+   if(!data.items.length){root.textContent="Keine wartenden Einträge.";return;}
+   for(const item of data.items){
+     const card=document.createElement("article");card.className="item";
+     const label=document.createElement("label");label.className="checks";
+     const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.value=item.id;checkbox.className="pick";
+     const content=document.createElement("span");
+     const title=document.createElement("strong");title.textContent=item.title||item.fileName||"Ohne Titel";
+     const meta=document.createElement("small");meta.textContent=[item.source,item.kind,item.artist,item.fileName].filter(Boolean).join(" · ");
+     const note=document.createElement("small");note.textContent=item.note||"";
+     content.append(title,meta,note);label.append(checkbox,content);card.append(label);root.append(card);
+   }
+ }
+ async function checkSource(useNextPage=false) {
+   const url = (useNextPage ? lastSourceUrl : $("sourceUrl").value.trim());
+   if (!url) { $("status").textContent="Bitte zuerst einen Link eingeben."; return; }
+   if (!useNextPage && url !== lastSourceUrl) nextArchiveOffset = null;
+   $("status").textContent="Prüfe Link …";
+   try {
+     const body={url};
+     if (nextArchiveOffset !== null && url === lastSourceUrl) body.offset=nextArchiveOffset;
+     const data=await call("/api/admin/check",body);
+     lastSourceUrl=url;
+     nextArchiveOffset=data.nextOffset ?? null;
+     $("more").classList.toggle("hidden",nextArchiveOffset===null);
+     $("status").textContent=data.message+" ("+data.items.length+" Einträge)";
+     $("sourceUrl").value=url;
+     await refresh();
+   } catch(e) { $("status").textContent=e.message; }
+ }
+ $("check").onclick=()=>checkSource(false);
+ $("more").onclick=()=>checkSource(true);
+ async function selected(){return Array.from(document.querySelectorAll(".pick:checked")).map(el=>el.value);}
+ $("approve").onclick=async()=>{try{const ids=await selected();const r=await call("/api/admin/approve",{ids});$("status").textContent=r.approved+" Einträge freigegeben.";await refresh();}catch(e){$("status").textContent=e.message;}};
+ $("reject").onclick=async()=>{try{const ids=await selected();const r=await call("/api/admin/reject",{ids});$("status").textContent=r.rejected+" Einträge abgelehnt.";await refresh();}catch(e){$("status").textContent=e.message;}};
+ $("refresh").onclick=()=>refresh().catch(e=>$("status").textContent=e.message);
+})();
+</script></body></html>
