@@ -249,12 +249,19 @@ export default {
           const sourceTruncated = Boolean(candidates.truncated);
           const sourceNextOffset = candidates.nextOffset ?? null;
           const pending = await readPending(store);
-          const published = await readPublished(store);
-          const known = new Set(await Promise.all([...pending, ...published].map(fingerprint)));
+          const known = new Set(await Promise.all(pending.map(fingerprint)));
           const fresh = [];
           for (const item of candidates) {
-            const key = fingerprint(item);
-            if (!known.has(key)) { known.add(key); fresh.push(item); }
+            const fingerprintValue = fingerprint(item);
+            if (known.has(fingerprintValue)) continue;
+            const publishedKey = await publishedStorageKey(item);
+            const pendingKey = await pendingStorageKey(item);
+            if (await store.get(publishedKey) || await store.get(pendingKey)) {
+              known.add(fingerprintValue);
+              continue;
+            }
+            known.add(fingerprintValue);
+            fresh.push(item);
           }
           const room = Math.max(0, MAX_PENDING - pending.length);
           const accepted = fresh.slice(0, room);
