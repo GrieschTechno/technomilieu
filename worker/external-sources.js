@@ -249,7 +249,8 @@ export default {
           const sourceTruncated = Boolean(candidates.truncated);
           const sourceNextOffset = candidates.nextOffset ?? null;
           const pending = await readPending(store);
-          const known = new Set(await Promise.all(pending.map(fingerprint)));
+          const published = await readPublished(store);
+          const known = new Set(await Promise.all([...pending, ...published].map(fingerprint)));
           const fresh = [];
           for (const item of candidates) {
             const key = fingerprint(item);
@@ -262,7 +263,8 @@ export default {
           }
           const queueFull = fresh.length > accepted.length;
           const truncated = sourceTruncated || queueFull;
-          const nextOffset = queueFull ? (body.offset === undefined ? 0 : Number(body.offset)) : sourceNextOffset;
+          const currentOffset = body.offset === undefined ? 0 : Number(body.offset);
+          const nextOffset = queueFull ? currentOffset + accepted.length : sourceNextOffset;
           const message = accepted.length
             ? (truncated ? "Teilprüfung abgeschlossen. Weitere Dateien können über „Weitere Dateien prüfen“ geladen werden." : "Prüfung abgeschlossen. Einträge warten auf Admin-Freigabe.")
             : (fresh.length ? "Warteliste voll. Nach Freigabe oder Ablehnung erneut versuchen." : "Keine neuen Einträge in diesem Bereich: Diese Quellen sind bereits in der Warteliste.");
