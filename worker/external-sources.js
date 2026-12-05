@@ -29,6 +29,33 @@ function getStore(env) {
 async function readList(store, key) {
   return (await store.get(key, "json")) || [];
 }
+function fingerprint(item) {
+  return [item.source || "", item.kind || "", item.sourceUrl || "", item.fileName || item.url || item.embedUrl || ""].join("|");
+}
+async function publishedStorageKey(item) {
+  const bytes = new TextEncoder().encode(fingerprint(item));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  return "published:item:" + hex;
+}
+async function readPublished(store) {
+  // Migrate the former single-array value once; deterministic keys make retries safe.
+  const legacy = await readList(store, "published");
+  for (const item of legacy) {
+    await store.put(await publishedStorageKey(item), JSON.stringify(item));
+  }
+  if (legacy.length) await store.delete("published");
+
+  const items = [];
+  let cursor;
+  do {
+    const page = await store.list({ prefix: "published:item:", limit: 1000, ...(cursor ? { cursor } : {}) });
+    const records = await Promise.all(page.keys.map(key => store.get(key.name, "json")));
+    items.push(...records.filter(Boolean));
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return items;
+}
 function cleanText(value, fallback = "") {
   return String(value || fallback).replace(/[\u0000-\u001f<>]/g, " ").trim().slice(0, 240);
 }
@@ -92,7 +119,7 @@ async function checkArchive(url) {
   if (!files.length) throw new Error("Keine unterstützten Audiodateien in diesem Archive.org-Eintrag gefunden.");
   const collectionTitle = cleanText(metadata.metadata && metadata.metadata.title, identifier);
   const artist = cleanText(metadata.metadata && (metadata.metadata.creator || metadata.metadata.artist), "Archive.org");
-  const candidates = files.slice(0, 100);
+  const candidates = files.slice(0, MAX_PENDING);
   const checked = [];
   for (let offset = 0; offset < candidates.length; offset += 8) {
     const batch = await Promise.all(candidates.slice(offset, offset + 8).map(async file => {
@@ -130,6 +157,7 @@ async function checkArchive(url) {
   }
   const usable = checked.filter(Boolean);
   if (!usable.length) throw new Error("Audiodateien wurden in den Metadaten gefunden, aber kein direkter Datei-Endpunkt war erreichbar.");
+  usable.truncated = files.length > candidates.length;
   return usable;
 }
 async function checkYouTube(url) {
@@ -167,7 +195,7 @@ export default {
       }
       if (url.pathname === "/api/playlist" && request.method === "GET") {
         const store = getStore(env);
-        const tracks = await readList(store, "published");
+        const tracks = await readPublished(store);
         return json({ tracks }, 200, headers);
       }
       if (url.pathname.startsWith("/api/admin/")) {
@@ -185,28 +213,40 @@ export default {
           else if (host === "archive.org") candidates = await checkArchive(sourceUrl);
           else if (["youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(host)) candidates = await checkYouTube(sourceUrl);
           else throw new Error("Nur SoundCloud, Archive.org und YouTube sind zugelassen.");
+          const sourceTruncated = Boolean(candidates.truncated);
           const pending = await readList(store, "pending");
+          const known = new Set(await Promise.all(pending.map(fingerprint)));
+          const fresh = [];
+          for (const item of candidates) {
+            const key = fingerprint(item);
+            if (!known.has(key)) { known.add(key); fresh.push(item); }
+          }
           const room = Math.max(0, MAX_PENDING - pending.length);
-          candidates = candidates.slice(0, room);
-          await store.put("pending", JSON.stringify([...pending, ...candidates]));
-          return json({ items: candidates, truncated: candidates.length === 0, message: candidates.length ? "Prüfung abgeschlossen. Einträge warten auf Admin-Freigabe." : "Warteliste voll." }, 200, headers);
+          const accepted = fresh.slice(0, room);
+          if (accepted.length) await store.put("pending", JSON.stringify([...pending, ...accepted]));
+          const truncated = sourceTruncated || fresh.length > accepted.length;
+          const message = accepted.length
+            ? (truncated ? "Teilprüfung abgeschlossen. Weitere Dateien können nach Freigabe der Warteliste erneut geprüft werden." : "Prüfung abgeschlossen. Einträge warten auf Admin-Freigabe.")
+            : (fresh.length ? "Warteliste voll." : "Keine neuen Einträge: Diese Quellen sind bereits in der Warteliste.");
+          return json({ items: accepted, truncated, message }, 200, headers);
         }
         if (url.pathname === "/api/admin/approve" && request.method === "POST") {
           const body = await request.json();
           const ids = new Set(Array.isArray(body.ids) ? body.ids : []);
           if (!ids.size) throw new Error("Keine Einträge ausgewählt.");
           const pending = await readList(store, "pending");
-          const published = await readList(store, "published");
           const approved = pending.filter(item => ids.has(item.id)).map(item => ({ ...item, status: "published", approvedAt: new Date().toISOString() }));
           if (!approved.length) throw new Error("Keine passenden wartenden Einträge gefunden.");
-          const unique = new Map(published.map(item => [item.id, item]));
+          let added = 0;
           for (const item of approved) {
-            if (!published.some(existing => existing.sourceUrl === item.sourceUrl && existing.fileName === item.fileName && existing.kind === item.kind)) unique.set(item.id, item);
+            const key = await publishedStorageKey(item);
+            if (!(await store.get(key))) {
+              await store.put(key, JSON.stringify(item));
+              added++;
+            }
           }
-          const nextPublished = [...unique.values()];
-          await store.put("published", JSON.stringify(nextPublished));
           await store.put("pending", JSON.stringify(pending.filter(item => !ids.has(item.id))));
-          return json({ approved: approved.length, published: nextPublished.length }, 200, headers);
+          return json({ approved: approved.length, added, published: (await readPublished(store)).length }, 200, headers);
         }
         if (url.pathname === "/api/admin/reject" && request.method === "POST") {
           const body = await request.json();
