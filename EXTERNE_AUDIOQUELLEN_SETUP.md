@@ -24,9 +24,12 @@
 - Admin-Endpunkte verlangen \`Authorization: Bearer ADMIN_TOKEN\`.
 - Token wird in der Admin-Seite nicht dauerhaft gespeichert.
 - Öffentliche Playlist ist nur lesbar.
-- Admin-freigegebene Einträge werden dauerhaft im Cloudflare-KV unter `published` gespeichert; es wird keine Ablaufzeit (TTL) gesetzt.
-- Es gibt keine automatische Begrenzung auf 500 veröffentlichte Einträge mehr. Die tatsächliche Gesamtkapazität bleibt durch die KV-Speicherlimits begrenzt.
-- Ein Deployment des Workers löscht die KV-Daten nicht. Die KV-Namespace darf bei Updates nicht gelöscht oder neu angelegt werden.
+- Wartende und freigegebene Einträge werden einzeln unter `pending:item:<hash>` bzw. `published:item:<hash>` gespeichert; es gibt keine gemeinsame wachsende JSON-Liste mehr.
+- Einträge erhalten keine Ablaufzeit (TTL). Doppelte Quellen werden anhand eines stabilen SHA-256-Schlüssels abgefangen.
+- Bestehende Listen unter `pending` und `published` werden beim ersten Zugriff schrittweise in Einzeleinträge migriert und anschließend entfernt. Die Migration ist wiederholbar.
+- Archive.org-Prüfungen sind seitenweise auf jeweils maximal 300 Dateien begrenzt. Die nächste Seite wird über den Admin-Button nachgeladen. Die KV-Speicher- und Schlüsselanzahl-Limits des Tarifs gelten weiterhin.
+- Einzelne KV-Schlüssel vermeiden das Überschreiben einer gemeinsamen Playlist-Liste bei parallelen Freigaben. Cloudflare KV ist jedoch eventual consistent; Änderungen können regional verzögert sichtbar werden. Für streng transaktionale Schreibvorgänge wäre später ein Durable Object nötig.
+- Ein Deployment des Workers löscht die KV-Daten nicht. Die KV-Namespace darf bei Updates nicht gelöscht oder neu angelegt.
 - Keine beliebigen externen URLs als Proxy; nur festgelegte Plattformen werden akzeptiert.
 - Ohne KV-Binding, Secret und erlaubte Origin funktioniert die API nicht.
 - Keine Veröffentlichung auf der Live-Seite, bis der Worker konfiguriert und getestet wurde.
