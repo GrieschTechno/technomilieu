@@ -1,0 +1,36 @@
+name: External source worker tests
+
+on:
+  pull_request:
+    paths:
+      - "worker/**"
+      - ".github/workflows/external-source-tests.yml"
+  push:
+    branches:
+      - main
+      - feature/external-audio-sources
+    paths:
+      - "worker/**"
+      - ".github/workflows/external-source-tests.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run worker tests
+        run: node --test worker/external-sources.test.mjs
+      - name: Check admin JavaScript syntax
+        run: |
+          node --input-type=module -e '
+            import { readFile } from "node:fs/promises";
+            const html = await readFile("admin-sources.html", "utf8");
+            const script = html.match(/<script>([\\s\\S]*?)<\\/script>/);
+            if (!script) throw new Error("Admin script not found");
+            new Function(script[1]);
+          '
