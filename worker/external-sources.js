@@ -89,25 +89,45 @@ async function checkArchive(url) {
   if (!response.ok) throw new Error("Archive.org-Metadaten nicht erreichbar (HTTP " + response.status + ").");
   const metadata = await response.json();
   if (!metadata || !Array.isArray(metadata.files)) throw new Error("Archive.org liefert keine Dateiliste für diese Sammlung.");
-  const files = metadata.files.filter(file => file && typeof file.name === "string" && AUDIO_EXT.test(file.name) && !file.name.endsWith("_meta.xml"));
+  const files = metadata.files.filter(file => file && typeof file.name === "string" && AUDIO_EXT.test(file.name) && !file.name.endsWith("_meta.xml") && !file.private);
   if (!files.length) throw new Error("Keine unterstützten Audiodateien in diesem Archive.org-Eintrag gefunden.");
-  const title = cleanText(metadata.metadata && metadata.metadata.title, identifier);
+  const collectionTitle = cleanText(metadata.metadata && metadata.metadata.title, identifier);
   const artist = cleanText(metadata.metadata && (metadata.metadata.creator || metadata.metadata.artist), "Archive.org");
-  return files.slice(0, 100).map(file => ({
-    id: crypto.randomUUID(),
-    source: "archive.org",
-    kind: "audio",
-    title: cleanText(file.title || file.name.replace(/\.[^.]+$/, "")),
-    artist,
-    collectionTitle: title,
-    sourceUrl: url.href,
-    url: "https://archive.org/download/" + encodeURIComponent(identifier) + "/" + file.name.split("/").map(encodeURIComponent).join("/"),
-    fileName: file.name,
-    fileSize: Number(file.size) || null,
-    status: "pending",
-    checkedAt: new Date().toISOString(),
-    note: "Dateiendung erkannt. Tatsächlicher Abruf und Wiedergabe müssen nach Freigabe im Player getestet werden."
+  const candidates = files.slice(0, 100);
+  const checked = await Promise.all(candidates.map(async file => {
+    const directUrl = "https://archive.org/download/" + encodeURIComponent(identifier) + "/" + file.name.split("/").map(encodeURIComponent).join("/");
+    let probe;
+    try {
+      probe = await fetch(directUrl, { method: "HEAD", redirect: "follow" });
+      if (probe.status === 405 || probe.status === 501) {
+        probe = await fetch(directUrl, { headers: { "Range": "bytes=0-0" }, redirect: "follow" });
+        if (probe.body) await probe.body.cancel();
+      }
+    } catch (error) {
+      return null;
+    }
+    if (!probe.ok && probe.status !== 206) return null;
+    const contentType = probe.headers.get("content-type") || "";
+    return {
+      id: crypto.randomUUID(),
+      source: "archive.org",
+      kind: "audio",
+      title: cleanText(file.title || file.name.replace(/\.[^.]+$/, "")),
+      artist,
+      collectionTitle,
+      sourceUrl: url.href,
+      url: directUrl,
+      fileName: file.name,
+      fileSize: Number(file.size) || null,
+      contentType,
+      status: "pending",
+      checkedAt: new Date().toISOString(),
+      note: "Datei-Endpunkt erreichbar (HTTP " + probe.status + "). Browser-Wiedergabe wird nach Freigabe geprüft."
+    };
   }));
+  const usable = checked.filter(Boolean);
+  if (!usable.length) throw new Error("Audiodateien wurden in den Metadaten gefunden, aber kein direkter Datei-Endpunkt war erreichbar.");
+  return usable;
 }
 async function checkYouTube(url) {
   const id = youtubeId(url);
