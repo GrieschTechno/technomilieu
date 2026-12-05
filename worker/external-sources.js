@@ -1,6 +1,5 @@
 const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i;
 const MAX_PENDING = 300;
-const MAX_PUBLISHED = 500;
 
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
@@ -204,7 +203,7 @@ export default {
           for (const item of approved) {
             if (!published.some(existing => existing.sourceUrl === item.sourceUrl && existing.fileName === item.fileName && existing.kind === item.kind)) unique.set(item.id, item);
           }
-          const nextPublished = [...unique.values()].slice(-MAX_PUBLISHED);
+          const nextPublished = [...unique.values()];
           await store.put("published", JSON.stringify(nextPublished));
           await store.put("pending", JSON.stringify(pending.filter(item => !ids.has(item.id))));
           return json({ approved: approved.length, published: nextPublished.length }, 200, headers);
