@@ -94,7 +94,7 @@ async function checkSoundCloud(url) {
         const location = redirect.headers.get("Location");
         if (!location) throw new Error("SoundCloud-Kurzlink enthält kein gültiges Weiterleitungsziel.");
         const next = new URL(location, current);
-        if (next.protocol !== "https:" || !/(^|\\.)soundcloud\\.com$/i.test(next.hostname)) {
+        if (next.protocol !== "https:" || !/(^|\.)soundcloud\.com$/i.test(next.hostname)) {
           throw new Error("SoundCloud-Kurzlink führt außerhalb von SoundCloud.");
         }
         current = next;
