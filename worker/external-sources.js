@@ -44,12 +44,14 @@ async function pendingStorageKey(item) {
   const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   return "pending:item:" + hex;
 }
-async function readCollection(store, legacyKey, prefix, keyFor) {
-  // Migrate old single-array values; deterministic per-item keys make retries safe.
+async function migrateLegacyCollection(store, legacyKey, keyFor) {
+  // Deterministic per-item keys make a repeated migration safe.
   const legacy = await readList(store, legacyKey);
   for (const item of legacy) await store.put(await keyFor(item), JSON.stringify(item));
   if (legacy.length) await store.delete(legacyKey);
-
+}
+async function readCollection(store, legacyKey, prefix, keyFor) {
+  await migrateLegacyCollection(store, legacyKey, keyFor);
   const items = [];
   let cursor;
   do {
@@ -248,6 +250,7 @@ export default {
           else throw new Error("Nur SoundCloud, Archive.org und YouTube sind zugelassen.");
           const sourceTruncated = Boolean(candidates.truncated);
           const sourceNextOffset = candidates.nextOffset ?? null;
+          await migrateLegacyCollection(store, "published", publishedStorageKey);
           const pending = await readPending(store);
           const known = new Set(await Promise.all(pending.map(fingerprint)));
           const fresh = [];
