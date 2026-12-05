@@ -30,7 +30,7 @@ jobs:
           node --input-type=module -e '
             import { readFile } from "node:fs/promises";
             const html = await readFile("admin-sources.html", "utf8");
-            const script = html.match(/<script>([\\s\\S]*?)<\\/script>/);
+            const script = html.match(/<script>([\s\S]*?)<\/script>/);
             if (!script) throw new Error("Admin script not found");
             new Function(script[1]);
           '
